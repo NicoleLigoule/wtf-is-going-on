@@ -9,15 +9,31 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="music\september.lrc" />
-    <None Remove="music\september.mp3" />
+    <Compile Remove="music\**" />
+    <EmbeddedResource Remove="music\**" />
+    <None Remove="music\**" />
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="music\september.lrc">
+    <None Remove="content\ltr\september.lrc" />
+    <None Remove="content\ltr\thisismetrying.lrc" />
+    <None Remove="content\music\september.lrc" />
+    <None Remove="content\music\september.mp3" />
+    <None Remove="content\music\thisismetrying.lrc" />
+    <None Remove="content\music\thisismetrying.mp3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="content\ltr\september.lrc">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
-    <Content Include="music\september.mp3">
+    <Content Include="content\ltr\thisismetrying.lrc">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </Content>
+    <Content Include="content\music\september.mp3">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </Content>
+    <Content Include="content\music\thisismetrying.mp3">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

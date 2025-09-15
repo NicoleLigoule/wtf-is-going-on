@@ -11,55 +11,56 @@ class Program
 {
     static async Task Main(string[] args)
     {
-        // Paths
-        string basePath = AppContext.BaseDirectory;
-        string mp3Path = Path.Combine(basePath, "music", "september.mp3");
-        string lrcPath = Path.Combine(basePath, "music", "september.lrc");
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-        // Logs utiles
-        Console.WriteLine("BaseDir: " + basePath);
-        Console.WriteLine("MP3 path: " + mp3Path);
-        Console.WriteLine("LRC path: " + lrcPath);
-
-        if (!File.Exists(mp3Path))
+        while (true)
         {
-            Console.WriteLine($"MP3 no encontrado: {mp3Path}");
-            return;
+            // Elegir track
+            var tracks = GetTracks();
+            if (tracks.Count == 0)
+            {
+                Console.WriteLine("No se encontraron .mp3 en la carpeta 'content/music'.");
+                return;
+            }
+
+            int choice = ShowMenuAndPick(tracks);
+            if (choice == -1) return; // salir
+
+            await PlayTrack(tracks[choice]);
         }
+    }
 
-        // LRC opcional: si no existe, sigo sin letras
+    static async Task PlayTrack(string mp3Path)
+    {
+        string? lrcPath = FindLrcFor(mp3Path);
+
+        Console.WriteLine();
+        Console.WriteLine("MP3 path: " + mp3Path);
+        Console.WriteLine("LRC path: " + (lrcPath ?? "(no encontrado)"));
+
         List<(TimeSpan t, string line)> captions = new();
-        if (File.Exists(lrcPath))
+        if (!string.IsNullOrEmpty(lrcPath) && File.Exists(lrcPath))
         {
-            try
-            {
-                captions = ParseLrc(lrcPath);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error leyendo LRC: {ex.Message}");
-            }
+            try { captions = ParseLrc(lrcPath); }
+            catch (Exception ex) { Console.WriteLine($"Error leyendo LRC: {ex.Message}"); }
         }
 
         using var audio = new AudioFileReader(mp3Path);
         using var output = new WaveOutEvent();
-
         output.Init(audio);
         output.Play();
 
         Console.Clear();
-        Console.WriteLine("Reproduciendo… (presiona Q para salir)\n");
+        Console.WriteLine("Reproduciendo… (Q = volver al menú)\n");
 
-        // letras
         using var cts = new CancellationTokenSource();
-        Task? displayTask = null;
-        if (captions.Count > 0)
-            displayTask = DisplayLyricsAsync(audio, captions, cts.Token);
+        Task? displayTask = captions.Count > 0
+            ? DisplayLyricsAsync(audio, captions, cts.Token)
+            : null;
 
-        // Loop principal: actualiza HUD (contador + barra) y escucha tecla Q
         while (output.PlaybackState == PlaybackState.Playing)
         {
-            DrawHud(audio);               // <-- contador + barra de progreso
+            DrawHud(audio);
 
             if (Console.KeyAvailable &&
                 char.ToUpperInvariant(Console.ReadKey(true).KeyChar) == 'Q')
@@ -70,14 +71,114 @@ class Program
 
         cts.Cancel();
         output.Stop();
-        if (displayTask != null) await displayTask;
+        if (displayTask != null)
+        {
+            try { await displayTask; }
+            catch (TaskCanceledException) { }
+        }
 
-        // Una última actualización de HUD al finalizar
         DrawHud(audio);
-        Console.WriteLine("\nFinalizado.");
+        Console.WriteLine("\nFinalizado. Presiona ENTER para volver al menú...");
+        Console.ReadLine();
     }
 
-    // ---------- LRC ----------
+    // ============ MENU & TRACKS ============
+
+    static int ShowMenuAndPick(List<string> tracks)
+    {
+        Console.Clear();
+        Console.WriteLine("Elige un track para reproducir:\n");
+
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            string name = Path.GetFileNameWithoutExtension(tracks[i]);
+            Console.WriteLine($"{i + 1}. {name}");
+        }
+        Console.WriteLine($"{tracks.Count + 1}. Salir");
+
+        Console.WriteLine("\nIngresa un número: ");
+
+        while (true)
+        {
+            Console.Write("> ");
+            string? input = Console.ReadLine();
+            if (string.IsNullOrWhiteSpace(input)) continue;
+
+            if (int.TryParse(input, out int idx))
+            {
+                if (idx >= 1 && idx <= tracks.Count) return idx - 1;
+                if (idx == tracks.Count + 1) return -1;
+            }
+
+            Console.WriteLine("Opción inválida. Probá de nuevo.");
+        }
+    }
+
+    static List<string> GetTracks()
+    {
+        var musicDir = ResolveContentMusicDir();
+        var files = Directory.Exists(musicDir)
+            ? Directory.EnumerateFiles(musicDir, "*.mp3", SearchOption.TopDirectoryOnly)
+                       .OrderBy(Path.GetFileNameWithoutExtension)
+                       .ToList()
+            : new List<string>();
+        return files;
+    }
+
+    // ============ PATH HELPERS ============
+
+    static string FindProjectRoot()
+    {
+        string dir = AppContext.BaseDirectory;
+        for (int i = 0; i < 10; i++)
+        {
+            if (Directory.EnumerateFiles(dir, "*.csproj", SearchOption.TopDirectoryOnly).Any())
+                return dir;
+            var parent = Directory.GetParent(dir);
+            if (parent == null) break;
+            dir = parent.FullName;
+        }
+        return AppContext.BaseDirectory;
+    }
+
+    static string ResolveContentMusicDir()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "content", "music"),
+            Path.Combine(FindProjectRoot(), "content", "music"),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "content", "music"))
+        };
+
+        foreach (var d in candidates.Distinct())
+            if (Directory.Exists(d))
+                return d;
+
+        return candidates.First();
+    }
+
+    static string? FindLrcFor(string mp3Path)
+    {
+        var name = Path.GetFileNameWithoutExtension(mp3Path);
+        var root = FindProjectRoot();
+        var ltrRoot = Path.Combine(root, "content", "ltr");
+        var ltrBin = Path.Combine(AppContext.BaseDirectory, "content", "ltr");
+
+        var candidates = new[]
+        {
+            Path.Combine(ltrRoot, name + ".lrc"),
+            Path.Combine(ltrBin,  name + ".lrc"),
+            Path.Combine(Path.GetDirectoryName(mp3Path) ?? "", name + ".lrc")
+        };
+
+        foreach (var c in candidates)
+            if (File.Exists(c)) return c;
+
+        return null;
+    }
+
+    // ============ LRC PARSER ============
+
     static List<(TimeSpan t, string line)> ParseLrc(string path)
     {
         var result = new List<(TimeSpan t, string line)>();
@@ -95,7 +196,7 @@ class Program
                 int end = s.IndexOf(']', idx + 1);
                 if (end < 0) break;
 
-                var tag = s.Substring(idx + 1, end - (idx + 1)); // mm:ss[.ff]
+                var tag = s.Substring(idx + 1, end - (idx + 1));
                 if (TryParseLrcTime(tag, out var ts)) stamps.Add(ts);
 
                 idx = end + 1;
@@ -125,7 +226,8 @@ class Program
         return false;
     }
 
-    // ---------- Mostrar letras sincronizadas ----------
+    // ============ LETRAS & HUD ============
+
     static async Task DisplayLyricsAsync(AudioFileReader audio,
                                          List<(TimeSpan t, string line)> caps,
                                          CancellationToken ct)
@@ -144,7 +246,11 @@ class Program
             }
             else
             {
-                await Task.Delay(20, ct);
+                try
+                {
+                    await Task.Delay(20, ct);
+                }
+                catch (TaskCanceledException) { break; }
             }
         }
     }
@@ -156,14 +262,12 @@ class Program
         Console.Write("♪ " + text);
     }
 
-    // ---------- HUD: contador + barra de progreso ----------
     static void DrawHud(AudioFileReader audio)
     {
         var elapsed = audio.CurrentTime;
         var total = audio.TotalTime;
         double pct = (total.TotalSeconds > 0) ? elapsed.TotalSeconds / total.TotalSeconds : 0.0;
 
-        // barra
         int width = Math.Max(20, Console.WindowWidth - 20);
         int barWidth = Math.Min(50, width);
         int filled = (int)Math.Round(pct * barWidth);
@@ -171,16 +275,13 @@ class Program
         string bar = "[" + new string('=', Math.Max(0, filled))
                         + new string(' ', Math.Max(0, barWidth - filled)) + "]";
 
-        // Linea 0: tiempo
         Console.SetCursorPosition(0, 0);
         var header = $"⏱ {elapsed:mm\\:ss} / {total:mm\\:ss}  ({pct * 100:0}%)";
         Console.Write(header.PadRight(Console.WindowWidth - 1));
 
-        // Linea 1: barra
         Console.SetCursorPosition(0, 1);
         Console.Write(bar.PadRight(Console.WindowWidth - 1));
 
-        // Linea 2: instruccion
         Console.SetCursorPosition(0, 2);
         Console.Write("Presiona Q para salir".PadRight(Console.WindowWidth - 1));
 
